@@ -854,10 +854,12 @@ func (c *Controller) assignWarm(ctx context.Context, q catalog.Queue, id int, p 
 		payload.StateDir = base + "/pods/" + string(p.UID)
 		if q.Spec.CacheProfile != catalog.CacheProfileLocal {
 			payload.Env = map[string]string{
-				"GOCACHE":               base + "/go-build",
-				"GOMODCACHE":            base + "/go-mod",
-				"UV_CACHE_DIR":          base + "/uv",
-				"UV_PYTHON_INSTALL_DIR": base + "/uv-python",
+				"GOCACHE":      base + "/go-build",
+				"GOMODCACHE":   base + "/go-mod",
+				"UV_CACHE_DIR": base + "/uv",
+				// No UV_PYTHON_INSTALL_DIR here: uv links each minor version
+				// (cpython-3.12) by absolute path, and warm pods see the cache
+				// under another path than cold pods of the same repository.
 			}
 		}
 		break

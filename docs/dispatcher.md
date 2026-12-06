@@ -178,7 +178,10 @@ one container or host namespaces.
 **Warm docker pods** (`warm > 0` on a docker profile) mount the whole
 language cache root, since the repository is only known at claim time; the
 agent prepares the repository directories and points `GOCACHE`,
-`GOMODCACHE`, `UV_CACHE_DIR` and `UV_PYTHON_INSTALL_DIR` at them. Every warm pod can then read every
+`GOMODCACHE` and `UV_CACHE_DIR` at them. Cold pods also keep the
+interpreters of `uv python install` in `uv-python` (`UV_PYTHON_INSTALL_DIR`);
+warm pods do not, since uv links them by absolute path and warm pods mount
+the cache elsewhere. Every warm pod can then read every
 repository's cache: keep `warm: 0` on docker profiles unless that is
 acceptable.
 

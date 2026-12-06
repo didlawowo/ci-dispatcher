@@ -4,6 +4,13 @@ All notable changes to ci-dispatcher are documented here.
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 and follows the [Conventional Commits](https://www.conventionalcommits.org) spec.
 
+## [0.4.0] - 2026-12-06
+
+### Features
+
+- *(pods)* Partager les Python de uv python install dans le cache du dépôt (#24)
+
+
 ## [0.3.0] - 2026-12-01
 
 ### Features

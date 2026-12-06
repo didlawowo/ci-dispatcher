@@ -857,6 +857,9 @@ func (c *Controller) assignWarm(ctx context.Context, q catalog.Queue, id int, p 
 				"GOCACHE":      base + "/go-build",
 				"GOMODCACHE":   base + "/go-mod",
 				"UV_CACHE_DIR": base + "/uv",
+				// No UV_PYTHON_INSTALL_DIR here: uv links each minor version
+				// (cpython-3.12) by absolute path, and warm pods see the cache
+				// under another path than cold pods of the same repository.
 			}
 		}
 		break

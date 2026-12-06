@@ -178,7 +178,7 @@ one container or host namespaces.
 **Warm docker pods** (`warm > 0` on a docker profile) mount the whole
 language cache root, since the repository is only known at claim time; the
 agent prepares the repository directories and points `GOCACHE`,
-`GOMODCACHE` and `UV_CACHE_DIR` at them. Every warm pod can then read every
+`GOMODCACHE`, `UV_CACHE_DIR` and `UV_PYTHON_INSTALL_DIR` at them. Every warm pod can then read every
 repository's cache: keep `warm: 0` on docker profiles unless that is
 acceptable.
 

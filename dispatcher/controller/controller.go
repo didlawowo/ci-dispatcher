@@ -854,9 +854,10 @@ func (c *Controller) assignWarm(ctx context.Context, q catalog.Queue, id int, p 
 		payload.StateDir = base + "/pods/" + string(p.UID)
 		if q.Spec.CacheProfile != catalog.CacheProfileLocal {
 			payload.Env = map[string]string{
-				"GOCACHE":      base + "/go-build",
-				"GOMODCACHE":   base + "/go-mod",
-				"UV_CACHE_DIR": base + "/uv",
+				"GOCACHE":               base + "/go-build",
+				"GOMODCACHE":            base + "/go-mod",
+				"UV_CACHE_DIR":          base + "/uv",
+				"UV_PYTHON_INSTALL_DIR": base + "/uv-python",
 			}
 		}
 		break

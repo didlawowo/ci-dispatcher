@@ -1,7 +1,7 @@
 #!/bin/bash
 # Prepares the per-repository language cache before a runner accepts a job:
 # checks that the host path is the shared cache (filesystem type and marker
-# file), creates <root>/language-caches/<scope>/{uv,go-build,go-mod} and the
+# file), creates <root>/language-caches/<scope>/{uv,uv-python,go-build,go-mod} and the
 # per-pod workspace, then proves that the runner user can write, rename and
 # list in every directory.
 #
@@ -62,7 +62,7 @@ def directory(parent, name, mode):
 mount = os.open(root, flags)
 parent = directory(mount, "language-caches", 0o755)
 repo = directory(parent, scope, 0o755)
-for name in ("uv", "go-build", "go-mod"):
+for name in ("uv", "uv-python", "go-build", "go-mod"):
     os.close(directory(repo, name, 0o770))
 pods = directory(repo, "pods", 0o770)
 workspace = directory(pods, pod_uid, 0o770)
@@ -74,7 +74,7 @@ for fd in (repo, parent, mount):
     os.close(fd)
 # Test actual runner permissions, not just root's ability to write.
 base = Path(root) / "language-caches" / scope
-probe_paths = [base / name for name in ("uv", "go-build", "go-mod")]
+probe_paths = [base / name for name in ("uv", "uv-python", "go-build", "go-mod")]
 probe_paths += [base / "pods" / pod_uid / name for name in ("cache",)]
 for cache in probe_paths:
     with tempfile.TemporaryDirectory(prefix=".nfs-preflight-", dir=cache) as scratch:

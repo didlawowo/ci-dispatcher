@@ -184,10 +184,14 @@ spec:
         - {name: GOCACHE, value: /local-cache/go-build}
         - {name: GOMODCACHE, value: /local-cache/go-mod}
         - {name: UV_CACHE_DIR, value: /local-cache/uv}
+        - {name: UV_PYTHON_INSTALL_DIR, value: /local-cache/uv-python}
         {{- else if not .Warm }}
         - {name: GOCACHE, value: /cache/go-build}
         - {name: GOMODCACHE, value: /cache/go-mod}
         - {name: UV_CACHE_DIR, value: /home/runner/.cache/uv}
+        # Interpreters from `uv python install`, kept beside the uv cache: inside
+        # it, `uv cache prune` would delete them.
+        - {name: UV_PYTHON_INSTALL_DIR, value: /home/runner/.cache/uv-python}
         {{- end }}
         # Cache filesystem differs from install target (overlayfs) so hardlinks fail.
         - {name: UV_LINK_MODE, value: copy}
@@ -213,6 +217,7 @@ spec:
         - {name: language-cache, mountPath: /mnt/runner-state, subPathExpr: {{ quote (printf "language-caches/%s/pods/$(POD_UID)" .Repo) }}}
         - {name: language-cache, mountPath: /cache, subPathExpr: {{ quote (printf "language-caches/%s/pods/$(POD_UID)/cache" .Repo) }}}
         - {name: language-cache, mountPath: /home/runner/.cache/uv, subPath: {{ quote (printf "language-caches/%s/uv" .Repo) }}}
+        - {name: language-cache, mountPath: /home/runner/.cache/uv-python, subPath: {{ quote (printf "language-caches/%s/uv-python" .Repo) }}}
         - {name: language-cache, mountPath: /cache/go-build, subPath: {{ quote (printf "language-caches/%s/go-build" .Repo) }}}
         - {name: language-cache, mountPath: /cache/go-mod, subPath: {{ quote (printf "language-caches/%s/go-mod" .Repo) }}}
         {{- end }}

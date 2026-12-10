@@ -32,12 +32,14 @@ spec:
                 values: {{ toJSON .Nodes }}
       {{- with .Spec.PreferNodes }}
       preferredDuringSchedulingIgnoredDuringExecution:
-        - weight: 100
+        {{- range $i, $n := . }}
+        - weight: {{ preferWeight $i }}
           preference:
             matchExpressions:
               - key: kubernetes.io/hostname
                 operator: In
-                values: {{ toJSON . }}
+                values: [{{ quote $n }}]
+        {{- end }}
       {{- end }}
   {{- with .Spec.Tolerations }}
   tolerations: {{ toJSON . }}

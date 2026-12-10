@@ -566,3 +566,17 @@ func TestRunnerRestreint(t *testing.T) {
 		}
 	}
 }
+
+func TestPreferNodesPonderes(t *testing.T) {
+	cat := loadCatalog(t)
+	req := requestForQueue(cat, findQueue(t, resolveQueues(t, cat), "runner-demo"))
+	req.Spec.PreferNodes = []string{"node-c", "node-a", "node-b"}
+	pod, err := newRenderer(t, cat).Render(req)
+	if err != nil {
+		t.Fatalf("rendu : %v", err)
+	}
+	terms := pod.Spec.Affinity.NodeAffinity.PreferredDuringSchedulingIgnoredDuringExecution
+	if len(terms) != 3 || terms[0].Weight != 100 || terms[1].Weight != 80 || terms[2].Weight != 60 || terms[1].Preference.MatchExpressions[0].Values[0] != "node-a" {
+		t.Fatalf("préférences = %+v, attendu node-c 100, node-a 80, node-b 60", terms)
+	}
+}

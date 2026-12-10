@@ -126,6 +126,11 @@ var funcs = template.FuncMap{
 		b, err := json.Marshal(v)
 		return string(b), err
 	},
+	// preferWeight gives the i-th preferred node its weight: list order is
+	// the preference order (100, 80, 60…, never below 10).
+	"preferWeight": func(i int) int {
+		return max(100-20*i, 10)
+	},
 	"default": func(def, v string) string {
 		if v == "" {
 			return def

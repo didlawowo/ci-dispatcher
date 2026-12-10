@@ -5,8 +5,8 @@
 # An empty tag defaults to the chart appVersion; the digest wins when set.
 image:
   repository: ghcr.io/didlawowo/ci-dispatcher
-  tag: "0.4.0"
-  digest: "sha256:b914e71e89771abec40ad524508a69c5a783080d88a6588114a1e06bb57ba726"
+  tag: "0.5.0"
+  digest: "sha256:df7873fe4922ceb5cfb0add59f3007725e7792bef83d4288b74116acdbba9649"
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 

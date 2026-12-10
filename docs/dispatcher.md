@@ -146,7 +146,8 @@ profile's current trust.
 Per repository (and per repository and profile under `perProfile`):
 `image`, `resources`, `dockerDataLimit`, `dindMemory`, `maxRunners`,
 `minRunners`, `nodes` (`["+node"]` adds, a plain list replaces),
-`preferNodes`, `serviceAccountName`, `kubeAPIToken` (mounts that service
+`preferNodes` (list order is the preference order: weights 100, 80, 60…,
+never below 10; unlisted allowed nodes get none), `serviceAccountName`, `kubeAPIToken` (mounts that service
 account's API token, private repositories only), `cacheProfile` (`nfs` or `local`), `env`,
 `profiles`, `fileNames`, `priority`, `name` (exact GitHub name when it differs
 from the key).

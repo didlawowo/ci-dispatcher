@@ -4,6 +4,13 @@ All notable changes to ci-dispatcher are documented here.
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 and follows the [Conventional Commits](https://www.conventionalcommits.org) spec.
 
+## [0.5.0] - 2026-12-10
+
+### Features
+
+- *(pods)* Poids décroissants selon l'ordre de preferNodes (#25)
+
+
 ## [0.4.0] - 2026-12-06
 
 ### Features

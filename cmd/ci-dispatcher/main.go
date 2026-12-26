@@ -522,11 +522,18 @@ func serve(ctx context.Context, o options, c *catalog.Catalog, api *gh.Client, k
 		OnClaimed: func(pod, uid string, d time.Duration) { ctrl.OnClaimed(pod, uid, d) },
 	})
 	var pool *sessions.Pool
-	ctrl = controller.New(controller.Config{
+	ctrlCfg := controller.Config{
 		Catalog: c, Queues: queues, API: api, Pods: mgr, Mailbox: claims, Renderer: renderer,
 		Metrics: m, Labels: labels, AgentImage: img, Logger: log.With("component", "controller"),
 		OnScaleSetGone: func(queue string, id int) { pool.Invalidate(queue, id) },
-	})
+	}
+	if c.Priority.Label != "" {
+		ctrlCfg.Priority = api
+		if !c.Capacity.Enforce {
+			log.Warn("priority label without capacity.enforce: a labelled pull request goes first within its queue only", "label", c.Priority.Label)
+		}
+	}
+	ctrl = controller.New(ctrlCfg)
 	mgr.OnPod(ctrl.OnPod)
 	if err := mgr.Start(ctx); err != nil {
 		return err
@@ -551,12 +558,16 @@ func serve(ctx context.Context, o options, c *catalog.Catalog, api *gh.Client, k
 	}()
 	defer shutdown(claimSrv)
 
-	pool = sessions.NewPool(sessions.Config{
+	poolCfg := sessions.Config{
 		API: api, Handler: ctrl, Owner: envOr("POD_NAME", hostname()),
 		Logger:  log.With("component", "sessions"),
 		OnState: func(string, string) {},
 		OnError: func(reason string) { m.SessionErrors.WithLabelValues(reason).Inc() },
-	})
+	}
+	if c.Priority.Label != "" {
+		poolCfg.Gate = ctrl
+	}
+	pool = sessions.NewPool(poolCfg)
 	specs := make([]sessions.Spec, 0, len(queues))
 	for _, q := range queues {
 		specs = append(specs, sessions.Spec{Name: q.Name, Repo: q.Repo, MaxRunners: q.MaxRunners})

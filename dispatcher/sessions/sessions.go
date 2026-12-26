@@ -41,6 +41,23 @@ type Handler interface {
 	OnJobCompleted(queue string, j *scaleset.JobCompleted)
 }
 
+// Acquire acquires jobs by request ID and returns the acquired ones.
+type Acquire func(ctx context.Context, requestIDs []int64) ([]int64, error)
+
+// Gate chooses when the jobs offered to a queue are acquired.
+type Gate interface {
+	// OnOffers hands over the offered jobs; the gate acquires them later.
+	OnOffers(queue string, jobs []*scaleset.JobAvailable, acquire Acquire)
+	// CloseOffers returns the jobs still held; the closing session acquires
+	// them, as it does without a gate.
+	CloseOffers(queue string) []int64
+}
+
+// offerLookahead is how many jobs beyond MaxRunners a gated queue asks to be
+// offered: GitHub is told the capacity and may not offer more, and a job not
+// offered cannot be chosen.
+const offerLookahead = 100
+
 // Spec is the part of a queue the session needs.
 type Spec struct {
 	Name       string
@@ -52,6 +69,8 @@ type Spec struct {
 type Config struct {
 	API     gh.API
 	Handler Handler
+	// Gate is optional: without it every offered job is acquired at once.
+	Gate Gate
 	// Owner names the session owner (the dispatcher pod name).
 	Owner  string
 	Logger *slog.Logger
@@ -277,6 +296,13 @@ func (p *Pool) once(ctx context.Context, s Spec, log *slog.Logger) error {
 	defer func() {
 		closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
+		if p.cfg.Gate != nil {
+			if ids := p.cfg.Gate.CloseOffers(s.Name); len(ids) > 0 {
+				if _, err := session.AcquireJobs(closeCtx, ids); err != nil {
+					log.Warn("held jobs not acquired before closing", "jobs", len(ids), "error", err)
+				}
+			}
+		}
 		if err := session.Close(closeCtx); err != nil {
 			log.Warn("session not closed", "error", err)
 		}
@@ -284,15 +310,23 @@ func (p *Pool) once(ctx context.Context, s Spec, log *slog.Logger) error {
 	p.setState(s.Name, StateActive)
 	log.Info("session open", "scaleSetID", id)
 
+	capacity := s.MaxRunners
+	if p.cfg.Gate != nil {
+		capacity += offerLookahead
+		if st := session.Session().Statistics; st != nil && st.TotalAvailableJobs > 0 {
+			// Offered to a session that died before acquiring them.
+			log.Warn("jobs already offered before this session", "jobs", st.TotalAvailableJobs)
+		}
+	}
 	l, err := listener.New(session, listener.Config{
 		ScaleSetID: id,
-		MaxRunners: s.MaxRunners,
+		MaxRunners: capacity,
 		Logger:     log.WithGroup("listener"),
 	})
 	if err != nil {
 		return err
 	}
-	err = l.Run(ctx, &scaler{queue: s.Name, session: session, handler: p.cfg.Handler})
+	err = l.Run(ctx, &scaler{queue: s.Name, session: session, handler: p.cfg.Handler, gate: p.cfg.Gate})
 	if ctx.Err() != nil {
 		return nil
 	}
@@ -304,6 +338,7 @@ type scaler struct {
 	queue   string
 	session gh.Session
 	handler Handler
+	gate    Gate
 }
 
 func (s *scaler) Scale(ctx context.Context, msg *scaleset.RunnerScaleSetMessage) error {
@@ -312,7 +347,9 @@ func (s *scaler) Scale(ctx context.Context, msg *scaleset.RunnerScaleSetMessage)
 	}
 	// Acquire first: a job not acquired stays unassigned. Acquiring an
 	// already acquired job is a no-op, so a redelivered message is safe.
-	if len(msg.JobAvailableMessages) > 0 {
+	if s.gate != nil && len(msg.JobAvailableMessages) > 0 {
+		s.gate.OnOffers(s.queue, msg.JobAvailableMessages, s.session.AcquireJobs)
+	} else if len(msg.JobAvailableMessages) > 0 {
 		ids := make([]int64, 0, len(msg.JobAvailableMessages))
 		for _, j := range msg.JobAvailableMessages {
 			ids = append(ids, j.RunnerRequestID)

@@ -133,6 +133,7 @@ repos:
 capacity:
   enforce: false              # true: no pod without a free place
   nodes: {node-a: 4, node-b: 6, node-cp: auto}
+priority: {label: "ci:priority"}  # optional, see "Pull request priority"
 fileNames: {docker: "runner-{repo}", light: "runner-{repo}-light", "*": "runner-{repo}-{profile}"}
 ```
 
@@ -195,6 +196,37 @@ the plan grants everything and only exposes `ci_dispatcher_budget_blocked`.
 With `enforce: true`, a runner without a free place waits in its GitHub
 queue (no Pending pod) and the pod is pinned to the node chosen.
 
+## Pull request priority
+
+Off by default. With `priority: {label: "ci:priority"}` in the catalog, the
+jobs of an open pull request carrying that label go before the others as soon
+as a place is free. The label can be added or removed at any time, jobs
+already queued included (it is read again every minute).
+
+GitHub alone picks the runner of an acquired job, so the dispatcher holds the
+offered jobs and acquires them one place at a time instead of all at once:
+
+- a running job, or one already acquired, is never touched;
+- after 3 priority jobs went past a waiting normal job, the oldest normal job
+  goes next: normal jobs keep at least one place in four;
+- with `capacity.enforce: true`, priority works across repositories, for the
+  places of `capacity.nodes` (a node left on `auto` never holds a job). With
+  `enforce: false`, only within a queue that reached its `maxRunners`;
+- runs are matched by branch: a push to the branch of the pull request counts,
+  a run without a pull request is normal;
+- pull requests from a fork are never priority, even labelled. Otherwise
+  whoever can label (triage role or a workflow) can prioritise;
+- the label is only read for repositories with waiting jobs: per minute, one
+  REST call (one more per 100 open pull requests) plus one per labelled pull
+  request. If the call fails, the jobs of the repository keep their order.
+
+The token needs read access to pull requests and actions. A held job is not in
+`gha_assigned_jobs` but in `ci_dispatcher_held_jobs{class}`. A session that
+closes acquires its held jobs first; after a crash they rely on GitHub offering
+them again, and the log says `jobs already offered before this session`. Try
+the setting on a test queue first: how GitHub offers jobs beyond the capacity
+and keeps the ones left aside is not documented.
+
 ## Metrics
 
 `gha_started_jobs_total`, `gha_completed_jobs_total`, `gha_assigned_jobs`,
@@ -207,7 +239,9 @@ queue (no Pending pod) and the pod is pinned to the node chosen.
 `ci_dispatcher_claim_duration_seconds{profile,source}`,
 `ci_dispatcher_budget_blocked{profile}`, `ci_dispatcher_budget_free{node}`,
 `ci_dispatcher_pods_created_total`, `ci_dispatcher_pod_errors_total`,
-`ci_dispatcher_github_ratelimit_remaining`, `ci_dispatcher_gc_removed_total`.
+`ci_dispatcher_github_ratelimit_remaining`, `ci_dispatcher_gc_removed_total`,
+`ci_dispatcher_priority_jobs_total{repository}` (priority jobs that went past an
+older waiting job), `ci_dispatcher_held_jobs{class}`.
 
 The dispatcher pod carries `app.kubernetes.io/component:
 runner-scale-set-listener` and a `metrics` port, like ARC listeners.

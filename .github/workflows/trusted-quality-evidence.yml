@@ -22,7 +22,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: didlawowo/workflow-ci/.github/actions/checkout-source@v1.26.0
+      - uses: didlawowo/workflow-ci/.github/actions/checkout-source@v1.30.0
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -78,7 +78,7 @@ jobs:
   evidence:
     needs: [workflow-ci-ref-policy]
     if: ${{ !(github.event_name == 'pull_request' && github.run_attempt == '1' && ((contains(fromJSON('["labeled","unlabeled"]'), github.event.action) && !startsWith(github.event.label.name, 'complexity:') && !startsWith(github.event.label.name, 'mutation:')) || (github.event.action == 'edited' && github.event.changes.title != null && github.event.changes.body == null && github.event.changes.base == null))) }}
-    uses: didlawowo/workflow-ci/.github/workflows/quality-evidence.yml@v1.26.0
+    uses: didlawowo/workflow-ci/.github/workflows/quality-evidence.yml@v1.30.0
     with:
       repo-type: go
       runner: arc-runner-ci-dispatcher

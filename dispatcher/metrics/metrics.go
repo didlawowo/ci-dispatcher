@@ -50,6 +50,8 @@ type Metrics struct {
 	PodErrors     *prometheus.CounterVec
 	RateRemaining prometheus.Gauge
 	GCRemoved     *prometheus.CounterVec
+	PriorityJobs  *prometheus.CounterVec
+	HeldJobs      *prometheus.GaugeVec
 }
 
 // New registers every collector on a fresh registry.
@@ -96,6 +98,8 @@ func New() *Metrics {
 	m.RateRemaining = prometheus.NewGauge(prometheus.GaugeOpts{Name: "ci_dispatcher_github_ratelimit_remaining", Help: "Last X-RateLimit-Remaining seen on the REST API."})
 	r.MustRegister(m.RateRemaining)
 	m.GCRemoved = c("ci_dispatcher_gc_removed_total", "Objects removed by the garbage collector.", "kind")
+	m.PriorityJobs = c("ci_dispatcher_priority_jobs_total", "Jobs of a labelled pull request acquired ahead of an older waiting job.", "repository")
+	m.HeldJobs = g("ci_dispatcher_held_jobs", "Offered jobs waiting for a place before their acquisition (priority label configured).", "class")
 	return m
 }
 

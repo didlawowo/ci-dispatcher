@@ -450,6 +450,64 @@ func (c *Client) ListRunners(ctx context.Context, repo string) ([]Runner, error)
 	return all, nil
 }
 
+// PriorityRuns returns the workflow runs of the open pull requests carrying a
+// label: one call, plus one per labelled pull request (its last 100 runs).
+// Pull requests from a fork are ignored, label or not: an automatic labeller
+// must not let an outside contributor go first.
+func (c *Client) PriorityRuns(ctx context.Context, repo, label string) (map[int64]bool, error) {
+	type repository struct {
+		FullName string `json:"full_name"`
+	}
+	full := c.cfg.Owner + "/" + repo
+	branches := map[string]bool{}
+	for page := 1; page <= 5; page++ {
+		var prs []struct {
+			Head struct {
+				Ref  string      `json:"ref"`
+				Repo *repository `json:"repo"` // null once the fork is deleted
+			} `json:"head"`
+			Labels []struct {
+				Name string `json:"name"`
+			} `json:"labels"`
+		}
+		if err := c.get(ctx, fmt.Sprintf("/repos/%s/pulls?state=open&per_page=100&page=%d", full, page), &prs); err != nil {
+			return nil, err
+		}
+		for _, pr := range prs {
+			if pr.Head.Repo == nil || !strings.EqualFold(pr.Head.Repo.FullName, full) {
+				continue
+			}
+			for _, l := range pr.Labels {
+				if strings.EqualFold(l.Name, label) {
+					branches[pr.Head.Ref] = true
+				}
+			}
+		}
+		if len(prs) < 100 {
+			break
+		}
+	}
+	runs := map[int64]bool{}
+	for branch := range branches {
+		var out struct {
+			WorkflowRuns []struct {
+				ID             int64       `json:"id"`
+				HeadRepository *repository `json:"head_repository"`
+			} `json:"workflow_runs"`
+		}
+		if err := c.get(ctx, "/repos/"+full+"/actions/runs?per_page=100&branch="+url.QueryEscape(branch), &out); err != nil {
+			return nil, err
+		}
+		for _, r := range out.WorkflowRuns {
+			// A fork may use the same branch name.
+			if r.HeadRepository != nil && strings.EqualFold(r.HeadRepository.FullName, full) {
+				runs[r.ID] = true
+			}
+		}
+	}
+	return runs, nil
+}
+
 // InstallationRepos lists the repositories of the GitHub App installation
 // that belong to the owner.
 func (c *Client) InstallationRepos(ctx context.Context) ([]string, error) {

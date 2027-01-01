@@ -100,3 +100,59 @@ func waitState(t *testing.T, p *Pool, want string) {
 	}
 	t.Fatalf("state %q, want %q", p.States()["queue"], want)
 }
+
+type recordingSession struct {
+	fakeSession
+	acquired *[]int64
+}
+
+func (s recordingSession) AcquireJobs(_ context.Context, ids []int64) ([]int64, error) {
+	*s.acquired = append(*s.acquired, ids...)
+	return ids, nil
+}
+
+type fakeGate struct{ held []int64 }
+
+func (g *fakeGate) OnOffers(_ string, jobs []*scaleset.JobAvailable, _ Acquire) {
+	for _, j := range jobs {
+		g.held = append(g.held, j.RunnerRequestID)
+	}
+}
+func (g *fakeGate) CloseOffers(string) []int64 { return g.held }
+
+// Without a gate every offered job is acquired at once; a gate decides.
+func TestOffersGoThroughTheGate(t *testing.T) {
+	msg := &scaleset.RunnerScaleSetMessage{JobAvailableMessages: []*scaleset.JobAvailable{{JobMessageBase: scaleset.JobMessageBase{RunnerRequestID: 5}}}}
+	var acquired []int64
+	s := &scaler{queue: "queue", session: recordingSession{acquired: &acquired}, handler: fakeHandler{}}
+	if err := s.Scale(context.Background(), msg); err != nil || len(acquired) != 1 {
+		t.Fatalf("without a gate: acquired %v, error %v", acquired, err)
+	}
+	g := &fakeGate{}
+	acquired, s.gate = nil, g
+	if err := s.Scale(context.Background(), msg); err != nil || len(acquired) != 0 || len(g.held) != 1 {
+		t.Fatalf("with a gate: acquired %v, held %v, error %v", acquired, g.held, err)
+	}
+}
+
+type recordingAPI struct {
+	fakeAPI
+	acquired []int64
+}
+
+func (a *recordingAPI) OpenSession(context.Context, string, int, string) (gh.Session, error) {
+	return recordingSession{acquired: &a.acquired}, nil
+}
+
+func TestClosingSessionAcquiresTheHeldJobs(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	api := &recordingAPI{}
+	p := NewPool(Config{API: api, Handler: fakeHandler{ids: make(chan int, 4)}, Gate: &fakeGate{held: []int64{7}}})
+	p.Start(ctx, []Spec{{Name: "queue", Repo: "repo", MaxRunners: 1}})
+	waitState(t, p, StateActive)
+	cancel()
+	p.Wait()
+	if len(api.acquired) != 1 || api.acquired[0] != 7 {
+		t.Fatalf("acquired %v at closing, want [7]", api.acquired)
+	}
+}

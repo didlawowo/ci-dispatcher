@@ -58,6 +58,7 @@ type Catalog struct {
 	Defaults  Defaults            `json:"defaults"`
 	Repos     map[string]*Repo    `json:"repos"`
 	Capacity  Capacity            `json:"capacity"`
+	Priority  Priority            `json:"priority"`
 	FileNames map[string]string   `json:"fileNames"`
 	// Templates overrides or adds pod templates (Go text/template rendering
 	// to a Pod manifest). The built-in docker and light templates are used
@@ -234,6 +235,12 @@ type Capacity struct {
 	// Nodes maps a node name to its runner places, or "auto" for no
 	// dispatcher-side ceiling.
 	Nodes map[string]NodeCapacity `json:"nodes"`
+}
+
+// Priority lets the jobs of a labelled pull request go first.
+type Priority struct {
+	// Label is the pull request label. Empty turns the feature off.
+	Label string `json:"label"`
 }
 
 // NodeCapacity is either a number of places or Auto.

@@ -96,6 +96,9 @@ type Config struct {
 	// set while registering a runner: the sessions close it and adopt or
 	// recreate the scale set by name (sessions.Pool.Invalidate).
 	OnScaleSetGone func(queue string, scaleSetID int)
+	// Priority finds the runs of the pull requests carrying the priority
+	// label. Nil: jobs are acquired as they come, without priority.
+	Priority PriorityAPI
 	// Now replaces the clock (tests).
 	Now func() time.Time
 }
@@ -129,10 +132,23 @@ type queueState struct {
 	desired    int
 	inflight   int
 	warmOK     bool
+	// assigned is TotalAssignedJobs of the last statistics. The others
+	// correct it until the next ones, only with a priority label: jobs
+	// completed since, runners that exited before their JobCompleted message
+	// (by pod) and acquisitions not included yet.
+	assigned  int
+	completed int
+	exited    map[string]time.Time
+	admitted  []time.Time
 	// failures counts consecutive runner creations that failed; no new
 	// runner is started for the queue before retryAt.
 	failures int
 	retryAt  time.Time
+}
+
+// updateDesired recomputes the wanted runner count. Called with c.mu held.
+func (qs *queueState) updateDesired() {
+	qs.desired = min(qs.jobs()+qs.q.MinRunners, qs.q.MaxRunners)
 }
 
 // Controller implements sessions.Handler.
@@ -154,6 +170,10 @@ type Controller struct {
 	finishing map[string]time.Time // finished pod → last deletion attempt
 	done      map[string]bool      // pod whose job completed, until it is gone
 	started   time.Time
+
+	queueNames []string       // sorted
+	starting   map[string]int // node → granted runners whose pod is not created yet
+	prio       priorityState
 }
 
 // New builds a Controller.
@@ -177,11 +197,20 @@ func New(cfg Config) *Controller {
 		pending:   map[string]pendingPod{},
 		finishing: map[string]time.Time{},
 		done:      map[string]bool{},
+		starting:  map[string]int{},
+		prio: priorityState{
+			sessions:  map[string]*offerSession{},
+			acquiring: map[*offer]reservation{},
+			overtakes: map[string]int{},
+			checked:   map[string]time.Time{},
+			runs:      map[string]map[int64]bool{},
+		},
 	}
 	c.warm = warmpool.New(cfg.Labels, cfg.Mailbox.Ready)
 	for _, q := range cfg.Queues {
-		c.queues[q.Name] = &queueState{q: q, desired: q.MinRunners, warmOK: cfg.Catalog.WarmCompatible(q)}
+		c.queues[q.Name] = &queueState{q: q, desired: q.MinRunners, warmOK: cfg.Catalog.WarmCompatible(q), exited: map[string]time.Time{}}
 	}
+	c.queueNames = slices.Sorted(maps.Keys(c.queues))
 	return c
 }
 
@@ -225,9 +254,11 @@ func (c *Controller) OnStatistics(queue string, st *scaleset.RunnerScaleSetStati
 		c.mu.Unlock()
 		return
 	}
-	desired := min(st.TotalAssignedJobs+qs.q.MinRunners, qs.q.MaxRunners)
-	changed := desired != qs.desired
-	qs.desired = desired
+	before := qs.desired
+	qs.settle(st.TotalAssignedJobs)
+	desired := qs.desired
+	// Held jobs may go as soon as a job ends, even with the same count.
+	changed := desired != before || len(c.prio.offers) > 0
 	q := qs.q
 	c.mu.Unlock()
 	c.cfg.Metrics.SetStatistics(c.metricsQueue(q), st, desired, q.MinRunners, q.MaxRunners)
@@ -255,6 +286,15 @@ func (c *Controller) OnJobStarted(queue string, j *scaleset.JobStarted) {
 // after its job; it is deleted after a grace period in case it does not.
 func (c *Controller) OnJobCompleted(queue string, j *scaleset.JobCompleted) {
 	c.cfg.Metrics.JobCompleted(c.repoOf(queue), j)
+	c.mu.Lock()
+	if qs, ok := c.queues[queue]; ok && c.cfg.Priority != nil {
+		if !c.dropOffer(queue, j.RunnerRequestID) {
+			qs.completed++
+			delete(qs.exited, j.RunnerName)
+			qs.updateDesired()
+		}
+	}
+	c.mu.Unlock()
 	if j.RunnerName == "" {
 		return
 	}
@@ -297,6 +337,9 @@ func (c *Controller) OnPod(p *corev1.Pod, deleted bool) {
 	if !isManaged(p) {
 		c.kick() // an ARC pod changed the node usage
 		return
+	}
+	if deleted || pods.Terminated(p) {
+		c.runnerExited(p)
 	}
 	if deleted {
 		c.cfg.Mailbox.Forget(p.Name)
@@ -424,24 +467,38 @@ func (c *Controller) Reconcile(ctx context.Context) {
 	}
 	var demands []budget.Demand
 	var scaleDown []surplus
+	actives := map[string]int{}
 
 	c.mu.Lock()
 	pendQueue, pendWarm := c.pendingCounts(now, snapshot, usage)
+	// Taken with the demands: a job acquired from here on is in neither.
+	acquiring := slices.Collect(maps.Values(c.prio.acquiring))
+	for node, n := range c.starting {
+		usage[node] += n
+	}
+	urgent := slices.ContainsFunc(c.prio.offers, func(o *offer) bool { return o.urgent })
 	for _, qs := range c.queues {
 		if qs.scaleSetID == 0 {
 			continue
 		}
+		qs.expireCorrections(now)
 		pend := pendQueue[qs.q.Name]
 		live := byID[qs.key()]
 		if now.Before(qs.retryAt) && qs.desired > len(live)+qs.inflight+pend {
 			continue
 		}
 		active := len(live) + qs.inflight + pend
+		actives[qs.q.Name] = active
+		wanted := qs.desired
+		if urgent {
+			// Idle runners are refilled once no priority job waits.
+			wanted = min(wanted, qs.jobs())
+		}
 		switch {
-		case qs.desired > active:
+		case wanted > active:
 			demands = append(demands, budget.Demand{
 				Queue: qs.q.Name, Repo: qs.q.Repo, Profile: qs.q.Profile, Priority: qs.q.Priority,
-				Nodes: preferred(qs.q.Spec), Missing: qs.desired - active,
+				Nodes: preferred(qs.q.Spec), Missing: wanted - active,
 			})
 		case qs.desired < active && qs.inflight == 0 && pend == 0:
 			scaleDown = append(scaleDown, surplus{qs: qs, pods: live, n: active - qs.desired})
@@ -513,6 +570,8 @@ func (c *Controller) Reconcile(ctx context.Context) {
 		}
 	}
 
+	c.admit(ctx, managed, usage, actives, acquiring, now)
+
 	// Warm pods refill with what is left, after real jobs.
 	var warmDemands []budget.Demand
 	for _, name := range slices.Sorted(maps.Keys(c.cfg.Catalog.Profiles)) {
@@ -547,6 +606,9 @@ func (c *Controller) Reconcile(ctx context.Context) {
 		c.mu.Lock()
 		qs := c.queues[g.Queue]
 		qs.inflight++
+		if g.Node != "" {
+			c.starting[g.Node]++
+		}
 		c.mu.Unlock()
 		c.start(ctx, func() { c.provision(ctx, qs, g.Node) })
 	}
@@ -637,6 +699,9 @@ func (c *Controller) provision(ctx context.Context, qs *queueState, node string)
 	defer func() {
 		c.mu.Lock()
 		qs.inflight--
+		if node != "" {
+			c.starting[node]--
+		}
 		c.mu.Unlock()
 		c.kick()
 	}()
